@@ -1,22 +1,74 @@
 const Membership = require("../models/Membership");
+const Jamiya = require('../models/Jamiya');
+
 
 // POST /memberships
 async function createMembership(req, res) {
     try {
-        const { jamiya, payoutPosition } = req.body;
+        const { jamiya, user, payoutPosition } = req.body;
 
+        // Find the Jamiya
+        const foundJamiya = await Jamiya.findById(jamiya)
+
+        if (!foundJamiya) {
+            return res.status(404).json({
+                message: 'Jamiya not found.'
+            })
+        }
+
+        // Check if the logged-in user is the organizer
+        if (foundJamiya.organizer.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                message: 'Only the organizer can add members.'
+            })
+        }
+
+        // Check available membership spaces
+        const membershipCount = await Membership.countDocuments({
+            jamiya
+        })
+
+        if (membershipCount >= foundJamiya.maxMembers) {
+            return res.status(400).json({
+                message: 'Jamiya has reached its maximum number of members.'
+            })
+        }
+
+        // Check if the user is already a member
+        const existingMembership = await Membership.findOne({
+            jamiya,
+            user
+        })
+
+        if (existingMembership) {
+            return res.status(409).json({
+                message: 'This user is already a member of this Jamiya.'
+            })
+        }
+
+        // Create membership
         const createdMembership = await Membership.create({
             jamiya,
-            user: req.user._id,
-            role: "member",
+            user,
+            role: 'member',
             payoutPosition
         });
 
         return res.status(201).json(createdMembership);
 
     } catch (error) {
+        console.error(error)
+
         if (error.name === "ValidationError") {
-            return res.status(400).json({ message: error.message });
+            return res.status(400).json({
+                message: error.message
+            });
+        }
+
+        if (error.name === 'CastError') {
+            return res.status(400).json({
+                message: 'Invalid ID.'
+            })
         }
 
         if (error.code === 11000) {
@@ -25,7 +77,9 @@ async function createMembership(req, res) {
             });
         }
 
-        return res.status(500).json({ message: error.message });
+        return res.status(500).json({
+            message: 'Internal Server Error'
+        });
     }
 }
 
