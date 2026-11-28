@@ -1,11 +1,25 @@
 const Membership = require("../models/Membership");
 const Jamiya = require('../models/Jamiya');
+const User = require("../models/User");
 
 
 // POST /memberships
 async function createMembership(req, res) {
     try {
         const { jamiya, user, payoutPosition } = req.body;
+
+        // Validate required fields
+        if (!jamiya || !user || payoutPosition === undefined) {
+            return res.status(400).json({
+                message: 'Jamiya, user, and payoutPosition are required.'
+            });
+        }
+
+        if (!Number.isInteger(payoutPosition) || payoutPosition < 1) {
+            return res.status(400).json({
+                message: 'payoutPosition must be a positive integer.'
+            });
+        }
 
         // Find the Jamiya
         const foundJamiya = await Jamiya.findById(jamiya)
@@ -25,7 +39,8 @@ async function createMembership(req, res) {
 
         // Check available membership spaces
         const membershipCount = await Membership.countDocuments({
-            jamiya
+            jamiya,
+            status: 'active'
         })
 
         if (membershipCount >= foundJamiya.maxMembers) {
@@ -40,10 +55,52 @@ async function createMembership(req, res) {
             user
         })
 
-        if (existingMembership) {
+        // If the membership is already active, prevent duplication
+        if (existingMembership && existingMembership.status === 'active') {
             return res.status(409).json({
-                message: 'This user is already a member of this Jamiya.'
+                message: 'This user is already an active member.'
             })
+        }
+
+        // Check if the payout position is already assigned
+        const positionQuery = {
+            jamiya,
+            payoutPosition
+        };
+
+        // Exclude the existing membership when reactivating it
+        if (existingMembership) {
+            positionQuery._id = { $ne: existingMembership._id };
+        }
+
+        const existingPosition = await Membership.findOne(positionQuery);
+
+        if (existingPosition) {
+            return res.status(409).json({
+                message: 'This payout position is already assigned.'
+            });
+        }
+
+        // Check if the user exists
+        const foundUser = await User.findById(user);
+
+        if (!foundUser) {
+            return res.status(404).json({
+                message: "User not found."
+            });
+        }
+
+        // Reactivate an existing inactive membership
+        if (existingMembership) {
+            existingMembership.status = 'active';
+            existingMembership.payoutPosition = payoutPosition;
+
+            await existingMembership.save();
+
+            return res.status(200).json({
+                message: 'Membership reactivated successfully.',
+                membership: existingMembership
+            });
         }
 
         // Create membership
@@ -128,6 +185,20 @@ async function getMembershipById(req, res) {
             });
         }
 
+        // Check whether the logged-in user is an active member
+        // of the same Jamiya
+        const userMembership = await Membership.findOne({
+            jamiya: foundMembership.jamiya._id,
+            user: req.user._id,
+            status: "active"
+        });
+
+        if (!userMembership) {
+            return res.status(403).json({
+                message: "You are not authorized to view this membership."
+            });
+        }
+
         return res.status(200).json(foundMembership);
 
     } catch (error) {
@@ -137,7 +208,9 @@ async function getMembershipById(req, res) {
             });
         }
 
-        return res.status(500).json({ message: error.message });
+        return res.status(500).json({
+            message: "Internal Server Error"
+        });
     }
 }
 
@@ -146,21 +219,68 @@ async function updateMembership(req, res) {
     try {
         const { payoutPosition, status } = req.body;
 
-        const updatedMembership = await Membership.findByIdAndUpdate(
-            req.params.membershipId,
-            { payoutPosition, status },
-            { new: true, runValidators: true },
+        // Find the membership
+        const foundMembership = await Membership.findById(
+            req.params.membershipId
         );
 
-        if (!updatedMembership) {
+        if (!foundMembership) {
             return res.status(404).json({
                 message: "Membership Not Found"
             });
         }
 
+        // Find the Jamiya
+        const foundJamiya = await Jamiya.findById(
+            foundMembership.jamiya
+        );
+
+        if (!foundJamiya) {
+            return res.status(404).json({
+                message: "Jamiya Not Found"
+            });
+        }
+
+        // Check if the logged-in user is the organizer
+        if (
+            foundJamiya.organizer.toString() !==
+            req.user._id.toString()
+        ) {
+            return res.status(403).json({
+                message: "Only the organizer can update memberships."
+            });
+        }
+
+        // Build the update object
+        const updates = {};
+
+        if (payoutPosition !== undefined) {
+            updates.payoutPosition = payoutPosition;
+        }
+
+        if (status !== undefined) {
+            updates.status = status;
+        }
+
+        // Check whether there is anything to update
+        if (Object.keys(updates).length === 0) {
+            return res.status(400).json({
+                message: "Please provide payoutPosition or status to update."
+            });
+        }
+
+        // Update membership
+        const updatedMembership = await Membership.findByIdAndUpdate(
+            req.params.membershipId,
+            updates,
+            { new: true, runValidators: true }
+        );
+
         return res.status(200).json(updatedMembership);
 
     } catch (error) {
+        console.error(error);
+
         if (error.name === "ValidationError") {
             return res.status(400).json({
                 message: error.message
@@ -169,21 +289,16 @@ async function updateMembership(req, res) {
 
         if (error.name === "CastError") {
             return res.status(400).json({
-                message: "Invalid membership ID."
-            });
-        }
-
-        if (error.code === 11000) {
-            return res.status(409).json({
-                message: "This user is already a member of this Jamiya."
+                message: "Invalid ID or value."
             });
         }
 
         return res.status(500).json({
-            message: error.message
+            message: "Internal Server Error"
         });
     }
 }
+
 
 module.exports = {
     createMembership,
