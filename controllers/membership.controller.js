@@ -86,14 +86,30 @@ async function createMembership(req, res) {
 // GET /memberships
 async function getAllMemberships(req, res) {
     try {
-        const allMemberships = await Membership.find()
+        // Find Jamiyas where the logged-in user is an active member
+        const userMemberships = await Membership.find({
+            user: req.user._id,
+            status: 'active'
+        })
+
+        // Get the Jamiya IDs
+        const jamiyaIds = userMemberships.map(
+            membership => membership.jamiya
+        )
+
+        // Find all memberships belonging to those Jamiyas
+        const allMemberships = await Membership.find({
+            jamiya: { $in: jamiyaIds }
+        })
             .populate("user", "username fullName")
             .populate("jamiya", "name contributionAmount frequency");
 
         return res.status(200).json(allMemberships);
 
     } catch (error) {
-        return res.status(500).json({ message: error.message });
+        return res.status(500).json({
+            message: 'Internal Server Error'
+        });
     }
 }
 
