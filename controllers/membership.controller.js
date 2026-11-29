@@ -37,17 +37,6 @@ async function createMembership(req, res) {
             })
         }
 
-        // Check available membership spaces
-        const membershipCount = await Membership.countDocuments({
-            jamiya,
-            status: 'active'
-        })
-
-        if (membershipCount >= foundJamiya.maxMembers) {
-            return res.status(400).json({
-                message: 'Jamiya has reached its maximum number of members.'
-            })
-        }
 
         // Check if the user is already a member
         const existingMembership = await Membership.findOne({
@@ -62,10 +51,23 @@ async function createMembership(req, res) {
             })
         }
 
+        // Check available membership spaces
+        const membershipCount = await Membership.countDocuments({
+            jamiya,
+            status: 'active'
+        })
+
+        if (membershipCount >= foundJamiya.maxMembers) {
+            return res.status(400).json({
+                message: 'Jamiya has reached its maximum number of members.'
+            })
+        }
+
         // Check if the payout position is already assigned
         const positionQuery = {
             jamiya,
-            payoutPosition
+            payoutPosition,
+            status: 'active'
         };
 
         // Exclude the existing membership when reactivating it
@@ -190,6 +192,12 @@ async function getMembershipById(req, res) {
             });
         }
 
+        if (!foundMembership.jamiya) {
+            return res.status(404).json({
+                message: "Jamiya not found for this membership."
+            });
+        }
+
         // Check whether the logged-in user is an active member
         // of the same Jamiya
         const userMembership = await Membership.findOne({
@@ -274,11 +282,49 @@ async function updateMembership(req, res) {
             });
         }
 
+        const targetStatus = status ?? foundMembership.status;
+        const targetPosition = payoutPosition ?? foundMembership.payoutPosition;
+
+        if (targetStatus === 'active') {
+            if (!Number.isInteger(targetPosition) || targetPosition < 1) {
+                return res.status(400).json({
+                    message: "payoutPosition must be a positive integer."
+                });
+            }
+
+            if (foundMembership.status !== 'active' &&
+                targetStatus === 'active'
+            ) {
+                const membershipCount = await Membership.countDocuments({
+                    jamiya: foundMembership.jamiya,
+                    status: 'active'
+                });
+
+                if (membershipCount >= foundJamiya.maxMembers) {
+                    return res.status(400).json({
+                        message: 'Jamiya has reached its maximum number of members.'
+
+                    });
+                }
+            }
+
+            const existingPosition = await Membership.findOne({
+                jamiya: foundMembership.jamiya,
+                payoutPosition: targetPosition,
+                status: 'active',
+                _id: { $ne: foundMembership._id }
+            });
+
+            if (existingPosition) {
+                return res.status(409).json({
+                    message: "This payout position is already assigned."
+                });
+            }
+        }
+
         // Update membership
         const updatedMembership = await Membership.findByIdAndUpdate(
-            req.params.membershipId,
-            updates,
-            { new: true, runValidators: true }
+            req.params.membershipId, updates, { new: true, runValidators: true }
         );
 
         return res.status(200).json(updatedMembership);
@@ -309,5 +355,5 @@ module.exports = {
     createMembership,
     getAllMemberships,
     getMembershipById,
-    updateMembership,
+    updateMembership
 };
