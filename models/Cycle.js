@@ -4,12 +4,12 @@ const cycleSchema = new mongoose.Schema({
     jamiya: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Jamiya',
-        reqiured: true
+        required: true
     },
     
     cycleNumber: {
         type: Number,
-        reqiured: true
+        required: true
     },
 
     dueDate: {
@@ -19,7 +19,7 @@ const cycleSchema = new mongoose.Schema({
 
     recipient: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'Uesr',
+        ref: 'User',
         required: true
     },
 
@@ -33,4 +33,5 @@ const cycleSchema = new mongoose.Schema({
 cycleSchema.index({ jamiya: 1, cycleNumber: 1 }, { unique: true })
 
 const Cycle = mongoose.model("Cycle", cycleSchema);
+
 module.exports = Cycle;
