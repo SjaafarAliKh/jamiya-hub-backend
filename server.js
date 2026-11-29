@@ -10,7 +10,7 @@ const connectToDB = require('./config/db.js')
 // Routes Import
 const authRoutes = require('./routes/auth.routes')
 const jamiyaRoutes = require('./routes/jamiya.routes')
-
+const membershipRoutes = require('./routes/membership.routes')
 // Middleware
 app.use(
     cors({
@@ -25,7 +25,7 @@ app.use(morgan('dev'))
 // Routes
 app.use('/auth', authRoutes)
 app.use('/jamiyas', jamiyaRoutes)
-
+app.use('/memberships', membershipRoutes)
 
 
 
