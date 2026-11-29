@@ -1,6 +1,8 @@
 const Membership = require("../models/Membership");
 const Jamiya = require('../models/Jamiya');
 const User = require("../models/User");
+const Cycle = require("../models/Cycle");
+const Payment = require("../models/Payment");
 
 
 // POST /memberships
@@ -350,10 +352,130 @@ async function updateMembership(req, res) {
     }
 }
 
+// DELETE /memberships/:membershipId
+async function deleteMembership(req, res) {
+    try {
+        //Find the membership
+        const foundMembership = await Membership.findById(
+            req.params.membershipId
+        );
+
+        if (!foundMembership) {
+            return res.status(404).json({
+                message: "Membership Not Found"
+            });
+        }
+
+        // Find the Jamiya
+        const foundJamiya = await Jamiya.findById(
+            foundMembership.jamiya
+        );
+
+        if (!foundJamiya) {
+            return res.status(404).json({
+                message: "Jamiya Not Found"
+            });
+        }
+
+        // Check if the logged-in user is the organizer
+        if (
+            foundJamiya.organizer.toString() !==
+            req.user._id.toString()
+        ) {
+            return res.status(403).json({
+                message: "Only the organizer can remove members."
+            });
+        }
+
+        // Prevent removing the organizer
+        if (
+            foundMembership.role === 'organizer' ||
+            foundMembership.user.toString() ===
+            foundJamiya.organizer.toString()
+        ) {
+            return res.status(400).json({
+                message: "The organizer cannot be removed."
+            });
+        }
+
+        // Check if the membership is already inactive
+        if (foundMembership.status === 'inactive') {
+            return res.status(400).json({
+                message: "Membership is already inactive."
+            });
+        }
+
+        // Find upcoming or active cycles in this Jamiya
+        const activeCycles = await Cycle.find({
+            jamiya: foundMembership.jamiya,
+            status: { $in: ['upcoming', 'active'] }
+        }).select('_id recipient');
+
+
+        // Check whether the member is a recipient
+        const isRecipient = activeCycles.some(
+            cycle =>
+                cycle.recipient &&
+                cycle.recipient.toString() ===
+                foundMembership.user.toString()
+        );
+
+        if (isRecipient) {
+            return res.status(400).json({
+                message: "Cannot remove a member who is assigned to an upcoming or active cycle."
+            });
+        }
+
+        // Get all cycle IDs belonging to this Jamiya
+        const jamiyaCycles = await Cycle.find({
+            jamiya: foundMembership.jamiya
+        }).select('_id');
+
+        const jamiyaCycleIds = jamiyaCycles.map(cycle => cycle._id);
+
+        // Check for any pending payments in this Jamiya
+        const pendingPayment = await Payment.findOne({
+            payer: foundMembership.user,
+            cycle: { $in: jamiyaCycleIds },
+            status: 'pending'
+        });
+
+        if (pendingPayment) {
+            return res.status(400).json({
+                message: "Cannot remove a member with pending payments."
+            });
+        }
+
+        // Soft delete: change membership status to inactive
+        foundMembership.status = 'inactive';
+
+        await foundMembership.save();
+
+        return res.status(200).json({
+            message: "Membership deactivated successfully.",
+            membership: foundMembership
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        if (error.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid membership ID."
+            });
+        }
+
+        return res.status(500).json({
+            message: "Internal Server Error"
+        });
+    }
+}
+
 
 module.exports = {
     createMembership,
     getAllMemberships,
     getMembershipById,
-    updateMembership
+    updateMembership,
+    deleteMembership
 };
