@@ -150,9 +150,9 @@ async function getAllMemberships(req, res) {
         })
 
         // Get the Jamiya IDs
-        const jamiyaIds = userMemberships.map(
-            membership => membership.jamiya
-        )
+        const jamiyaIds = userMemberships
+            .map(membership => membership.jamiya)
+            .filter(Boolean);
 
         // Find all memberships belonging to those Jamiyas
         const allMemberships = await Membership.find({
@@ -161,7 +161,12 @@ async function getAllMemberships(req, res) {
             .populate("user", "username fullName")
             .populate("jamiya", "name contributionAmount frequency");
 
-        return res.status(200).json(allMemberships);
+
+        const validMemberships = allMemberships.filter(
+            membership => membership.jamiya !== null
+        );
+
+        return res.status(200).json(validMemberships);
 
     } catch (error) {
         return res.status(500).json({
