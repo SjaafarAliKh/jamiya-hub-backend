@@ -1,5 +1,5 @@
 const router = require('express').Router();
-const cycleController = require('../controllers/Cycle.controller')
+const cycleController = require('../controllers/cycle.controller')
 const verifyToken = require('../middleware/verifyToken')
 
 

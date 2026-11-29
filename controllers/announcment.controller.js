@@ -1,0 +1,45 @@
+
+const Announcement = require('../models/Announcement');
+const Jamiya = require('../models/Jamiya');
+const Membership = require('../models/Membership');
+async function createAnnouncement(req, res) {
+    try {
+        const { title, body } = req.body;
+        const { jamiyaId } = req.params;
+
+        const jamiya = await Jamiya.findById(jamiyaId);
+
+        if (!jamiya) {
+            return res.status(404).json({
+                message: 'Jamiya not found.'
+            });
+        }
+
+        if (jamiya.organizer.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                message: 'Only the organizer can create announcements.'
+            });
+        }
+
+        const announcement = await Announcement.create({
+            title,
+            body,
+            jamiya: jamiyaId,
+            author: req.user._id
+        });
+
+        return res.status(201).json(announcement);
+
+    } catch (error) {
+        return res.status(500).json({
+            message: 'Internal Server Error'
+        });
+    }
+}
+
+
+module.exports = {
+    createAnnouncement
+};
+ 
+
