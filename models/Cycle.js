@@ -6,7 +6,7 @@ const cycleSchema = new mongoose.Schema({
         ref: 'Jamiya',
         required: true
     },
-
+    
     cycleNumber: {
         type: Number,
         required: true

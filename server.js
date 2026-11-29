@@ -12,6 +12,7 @@ const connectToDB = require('./config/db.js')
 const authRoutes = require('./routes/auth.routes')
 const jamiyaRoutes = require('./routes/jamiya.routes')
 const membershipRoutes = require('./routes/membership.routes')
+const CycleRoutes = require ('./routes/cycle.routes')
 
 
 // Middleware
@@ -27,6 +28,7 @@ app.use(morgan('dev'))
 app.use('/auth', authRoutes)
 app.use('/jamiyas', jamiyaRoutes)
 app.use('/memberships', membershipRoutes)
+app.use('/cycles' , CycleRoutes)
 
 
 // Connect to database and start server
