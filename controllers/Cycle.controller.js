@@ -1,25 +1,49 @@
+const mongoose = require('mongoose')
+
 const Jamiya = require('../models/Jamiya')
 const Membership = require('../models/Membership')
 const Cycle = require('../models/Cycle')
 const Payment = require('../models/Payment')
-/// routes
-// Setup the Jamiya cycle date
+
+
+// Calculate the due date for a specific cycle
 function CalcDate(startDate, frequency, cycleNumber) {
-    try {
-        const dueDate = new Date(startDate)
+    const dueDate = new Date(startDate)
 
-        if (frequency === 'weekly') {
-            dueDate.setDate(dueDate.getDate() + 7 * (cycleNumber - 1))
-        } else {
-            dueDate.setMonth(dueDate.getMonth() + (cycleNumber - 1))
-        }
-
-        return dueDate
-    } catch (error) {
-        return null
+    if (
+        Number.isNaN(dueDate.getTime()) ||
+        !Number.isInteger(cycleNumber) ||
+        cycleNumber < 1
+    ) {
+        throw new Error('Invalid cycle date or cycle number.')
     }
+
+    if (frequency === 'weekly') {
+        dueDate.setDate(dueDate.getDate() + 7 * (cycleNumber - 1))
+
+    } else if (frequency === 'monthly') {
+        // Preserve the original day when possible.
+        // If the target month is shorter, use its last day.            
+        const originalDay = dueDate.getDate()
+
+        dueDate.setDate(1)
+        dueDate.setMonth(dueDate.getMonth() + cycleNumber - 1)
+
+        const lastDayOfMonth = new Date(
+            dueDate.getFullYear(),
+            dueDate.getMonth() + 1,
+            0
+        ).getDate()
+
+        dueDate.setDate(Math.min(originalDay, lastDayOfMonth))
+    } else {
+        throw new Error('Invalid jamiya frequency.')
+    }
+
+    return dueDate
 }
 
+// Find an active membership for a user in a jamiya
 async function getActiveMembership(jamiyaId, userId) {
     return Membership.findOne({
         jamiya: jamiyaId,
@@ -28,31 +52,54 @@ async function getActiveMembership(jamiyaId, userId) {
     })
 }
 
+// Start a jamiya and generate its cycles and payments
 async function startJamiya(req, res) {
+    let createdCycleIds = []
+
     try {
         const { jamiyaId } = req.params
+
+        if (!mongoose.isValidObjectId(jamiyaId)) {
+            return res.status(400).json({
+                message: 'Invalid jamiya ID.'
+            })
+        }
+
         const jamiya = await Jamiya.findById(jamiyaId)
 
         if (!jamiya) {
-            return res.status(404).json({ message: 'jamiya not found' })
+            return res.status(404).json({
+                message: 'Jamiya not found.'
+            })
         }
-
-        const myMembership = await getActiveMembership(jamiyaId, req.user._id)
+        // Only the organizer can start the jamiya
+        const myMembership = await getActiveMembership(
+            jamiyaId,
+            req.user._id
+        )
 
         if (!myMembership || myMembership.role !== 'organizer') {
-            return res.status(403).json({ message: 'only the organizer can start jamiya' })
+            return res.status(403).json({
+                message: 'Only the organizer can start jamiya.'
+            })
         }
-
+        // A jamiya can only be started once
         if (jamiya.status !== 'draft') {
-            return res.status(403).json({ message: 'this jamiya already started' })
+            return res.status(409).json({
+                message: 'This jamiya has already been started.'
+            })
         }
-
 
         const members = await Membership.find({
             jamiya: jamiyaId,
             status: 'active'
         }).sort({ payoutPosition: 1 })
 
+        if (members.length > jamiya.maxMembers) {
+            return res.status(400).json({
+                message: 'Active members exceed the maximum allowed members.'
+            })
+        }
 
         if (members.length < 2) {
             return res.status(403).json({ message: 'you need at least 2 members to start jamiya' })
@@ -75,6 +122,7 @@ async function startJamiya(req, res) {
                 status: index === 0 ? 'active' : 'upcoming'
             }))
         )
+        createdCycleIds = cycles.map(cycle => cycle._id)
 
         const payments = []
 
@@ -106,55 +154,130 @@ async function startJamiya(req, res) {
 
         return res.status(200).json({ jamiya, cycles })
     } catch (error) {
-        if (error.name === 'CastError') {
-            return res.status(400).json({ message: 'Invalid jamiya ID.' })
+        try {
+            // Rollback created payments and cycles if the operation fails
+            if (createdCycleIds.length > 0) {
+                await Payment.deleteMany({
+                    cycle: { $in: createdCycleIds }
+                })
+
+                await Cycle.deleteMany({
+                    _id: { $in: createdCycleIds }
+                })
+            }
+        } catch (rollbackError) {
+            console.error('Rollback failed:', rollbackError)
         }
-        return res.status(500).json({ message: error.message })
+
+        if (error.name === 'CastError') {
+            return res.status(400).json({
+                message: 'Invalid jamiya ID.'
+            })
+        }
+
+        console.error('Start jamiya error:', error)
+
+        return res.status(500).json({
+            message: 'Failed to start jamiya.'
+        })
     }
 }
 
 async function getJamiyaCycles(req, res) {
     try {
         const { jamiyaId } = req.params
-        const myMembership = await getActiveMembership(jamiyaId, req.user._id)
 
-        if (!myMembership) {
-            return res.status(403).json({ message: 'you are not member of this jamiya' })
+        if (!mongoose.isValidObjectId(jamiyaId)) {
+            return res.status(400).json({
+                message: 'Invalid jamiya ID.'
+            })
         }
 
-        const cycles = await Cycle.find({ jamiya: jamiyaId })
+        const jamiya = await Jamiya.findById(jamiyaId)
+
+        if (!jamiya) {
+            return res.status(404).json({
+                message: 'Jamiya not found.'
+            })
+        }
+
+        // Only active members can view the cycles
+        const myMembership = await getActiveMembership(
+            jamiyaId,
+            req.user._id)
+
+        if (!myMembership) {
+            return res.status(403).json({
+                message: 'You are not an active member of this jamiya.'
+            })
+        }
+
+        const cycles = await Cycle.find({
+            jamiya: jamiyaId
+        })
             .sort({ cycleNumber: 1 })
             .populate('recipient', 'username fullName')
 
         return res.status(200).json(cycles)
-    } catch (error) {
-        if (error.name === 'CastError') {
-            return res.status(400).json({ message: 'invalid jamiya id' })
-        }
 
-        return res.status(500).json({ message: error.message })
+
+    } catch (error) {
+        return res.status(500).json({
+            message: 'Failed to retrieve jamiya cycles.',
+            error: error.message
+        })
     }
 }
 
+// Get a specific cycle with its payments
 async function getCycleById(req, res) {
     try {
-        const cycle = await Cycle.findById(req.params.cycleId)
+        const { cycleId } = req.params
+
+        if (!mongoose.isValidObjectId(cycleId)) {
+            return res.status(400).json({
+                message: 'Invalid cycle ID.'
+            })
+        }
+
+        const cycle = await Cycle.findById(cycleId)
             .populate('recipient', 'username fullName')
 
         if (!cycle) {
-            return res.status(404).json({ message: 'cycle not found' })
+            return res.status(404).json({
+                message: 'Cycle not found'
+            })
         }
 
-        const payments = await Payment.find({ cycle: cycle._id })
+        // Only active members of this jamiya can view cycle details
+        const myMembership = await getActiveMembership(
+            cycle.jamiya,
+            req.user._id
+        )
+
+        if (!myMembership) {
+            return res.status(403).json({
+                message: 'You are not an active member of this jamiya.'
+            })
+        }
+
+        const payments = await Payment.find({
+            cycle: cycle._id
+        })
             .populate('payer', 'username fullName')
+            .populate('confirmedBy', 'username fullName')
 
-        return res.status(200).json({ cycle, payments })
+
+        return res.status(200).json({
+            cycle,
+            payments
+        })
+
     } catch (error) {
-        if (error.name === 'CastError') {
-            return res.status(400).json({ message: 'invalid cycle id' })
-        }
-
-        return res.status(500).json({ message: error.message })
+        return res.status(500).json({
+            message: 'Failed to retrieve cycle details.',
+            error: error.message
+        })
     }
 }
 
