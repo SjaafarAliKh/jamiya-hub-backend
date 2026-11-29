@@ -2,7 +2,7 @@ const Jamiya = require('../models/Jamiya')
 const Membership = require('../models/Membership')
 const Cycle = require('../models/Cycle')
 const Payment = require('../models/Payment')
-
+/// routes
 // Setup the Jamiya cycle date
 function CalcDate(startDate, frequency, cycleNumber) {
   try {
