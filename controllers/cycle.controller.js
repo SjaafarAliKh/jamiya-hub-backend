@@ -22,7 +22,7 @@ function CalcDate(startDate, frequency, cycleNumber) {
         dueDate.setDate(dueDate.getDate() + 7 * (cycleNumber - 1))
 
     } else if (frequency === 'monthly') {
-          
+
         const originalDay = dueDate.getDate()
 
         dueDate.setDate(1)
@@ -89,6 +89,17 @@ async function startJamiya(req, res) {
             })
         }
 
+        // Prevent generating duplicate cycles
+        const existingCycles = await Cycle.exists({
+            jamiya: jamiyaId
+        })
+
+        if (existingCycles) {
+            return res.status(409).json({
+                message: 'Cycles already exist for this jamiya.'
+            })
+        }
+
         const members = await Membership.find({
             jamiya: jamiyaId,
             status: 'active'
@@ -101,7 +112,9 @@ async function startJamiya(req, res) {
         }
 
         if (members.length < 2) {
-            return res.status(403).json({ message: 'you need at least 2 members to start jamiya' })
+            return res.status(400).json({
+                message: 'At least 2 active members are required to start the jamiya.'
+            })
         }
 
         const positionsAreValid = members.every(
@@ -112,16 +125,24 @@ async function startJamiya(req, res) {
             return res.status(400).json({ message: 'payout positions are invalid' })
         }
 
-        const cycles = await Cycle.insertMany(
-            members.map((member, index) => ({
+        const cycles = []
+
+        for (const [index, member] of members.entries()) {
+            const cycle = await Cycle.create({
                 jamiya: jamiyaId,
                 cycleNumber: index + 1,
-                dueDate: CalcDate(jamiya.startDate, jamiya.frequency, index + 1),
+                dueDate: CalcDate(
+                    jamiya.startDate,
+                    jamiya.frequency,
+                    index + 1
+                ),
                 recipient: member.user,
                 status: index === 0 ? 'active' : 'upcoming'
-            }))
-        )
-        createdCycleIds = cycles.map(cycle => cycle._id)
+            })
+
+            cycles.push(cycle)
+            createdCycleIds.push(cycle._id)
+        }
 
         const payments = []
 
@@ -221,9 +242,10 @@ async function getJamiyaCycles(req, res) {
 
 
     } catch (error) {
+        console.error('Get jamiya cycles error:', error)
+
         return res.status(500).json({
-            message: 'Failed to retrieve jamiya cycles.',
-            error: error.message
+            message: 'Failed to retrieve jamiya cycles.'
         })
     }
 }
@@ -273,17 +295,17 @@ async function getCycleById(req, res) {
         })
 
     } catch (error) {
+        console.error('Get cycle by ID error:', error)
+
         return res.status(500).json({
-            message: 'Failed to retrieve cycle details.',
-            error: error.message
+            message: 'Failed to retrieve cycle details.'
         })
     }
 }
+
 
 module.exports = {
     startJamiya,
     getJamiyaCycles,
     getCycleById
 }
-
-
