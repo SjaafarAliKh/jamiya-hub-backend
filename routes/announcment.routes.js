@@ -5,4 +5,5 @@ const announcementController = require('../controllers/Announcment.controller');
 
 router.post('/jamiyas/:jamiyaId/announcements',verifyToken,announcementController.createAnnouncement);
 router.get('/jamiyas/:jamiyaId/announcments' , verifyToken , announcementController.getAnnouncement) ;
+router.put('/jamiyas/:jamiyaId/announcements/:announcementId',verifyToken,announcementController.updateAnnouncment);
 module.exports = router;
