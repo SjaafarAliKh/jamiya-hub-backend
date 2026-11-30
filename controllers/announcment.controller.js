@@ -36,10 +36,23 @@ async function createAnnouncement(req, res) {
         });
     }
 }
+   const getAnnouncement = async (req, res) => {
+    try {
+        const { jamiyaId } = req.params;
+        const announcements = await Announcement.find({
+            jamiya: jamiyaId
+        });
+
+        return res.status(200).json(announcements);
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+};
 
 
 module.exports = {
-    createAnnouncement
+    createAnnouncement ,
+    getAnnouncement
 };
  
 
