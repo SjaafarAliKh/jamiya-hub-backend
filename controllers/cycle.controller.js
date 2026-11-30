@@ -148,18 +148,9 @@ async function startJamiya(req, res) {
 
         for (const cycle of cycles) {
             for (const member of members) {
-                const payerId = member.user
-                const recipientId = cycle.recipient
-
-                const isRecipient = payerId.equals
-                    ? payerId.equals(recipientId)
-                    : String(payerId) === String(recipientId)
-
-                if (isRecipient) continue
-
                 payments.push({
                     cycle: cycle._id,
-                    payer: payerId,
+                    payer: member.user,
                     amount: jamiya.contributionAmount
                 })
             }

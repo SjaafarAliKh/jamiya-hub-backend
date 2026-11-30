@@ -12,8 +12,9 @@ const connectToDB = require('./config/db.js')
 const authRoutes = require('./routes/auth.routes')
 const jamiyaRoutes = require('./routes/jamiya.routes')
 const membershipRoutes = require('./routes/membership.routes')
-const CycleRoutes = require ('./routes/cycle.routes')
-const announcementRoutes = require('./routes/announcment.routes');
+const cycleRoutes = require ('./routes/cycle.routes')
+const announcementRoutes = require('./routes/announcement.routes');
+
 
 // Middleware
 app.use(cors({
@@ -28,8 +29,9 @@ app.use(morgan('dev'))
 app.use('/auth', authRoutes)
 app.use('/jamiyas', jamiyaRoutes)
 app.use('/memberships', membershipRoutes)
-app.use('/cycles' , CycleRoutes)
-app.use('/', announcementRoutes)
+app.use('/cycles' , cycleRoutes)
+app.use('/announcements', announcementRoutes)
+
 
 // Connect to database and start server
 async function startServer() {
