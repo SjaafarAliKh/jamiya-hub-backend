@@ -22,8 +22,7 @@ function CalcDate(startDate, frequency, cycleNumber) {
         dueDate.setDate(dueDate.getDate() + 7 * (cycleNumber - 1))
 
     } else if (frequency === 'monthly') {
-        // Preserve the original day when possible.
-        // If the target month is shorter, use its last day.            
+          
         const originalDay = dueDate.getDate()
 
         dueDate.setDate(1)
