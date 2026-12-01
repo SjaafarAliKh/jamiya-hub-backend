@@ -82,7 +82,7 @@ async function getJamiyaById(req, res) {
             })
         }
 
-        const jamiya = await Jamiya.findById(req.params.jamiyaId)
+        const jamiya = await Jamiya.findById(req.params.jamiyaId).populate('organizer')
 
         if (!jamiya) {
             return res.status(404).json({
