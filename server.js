@@ -14,7 +14,7 @@ const jamiyaRoutes = require('./routes/jamiya.routes')
 const membershipRoutes = require('./routes/membership.routes')
 const cycleRoutes = require ('./routes/cycle.routes')
 const announcementRoutes = require('./routes/announcement.routes');
-
+const userRoutes = require('./routes/user.routes')
 
 // Middleware
 app.use(cors({
@@ -31,7 +31,7 @@ app.use('/jamiyas', jamiyaRoutes)
 app.use('/memberships', membershipRoutes)
 app.use('/cycles' , cycleRoutes)
 app.use('/announcements', announcementRoutes)
-
+app.use('/users', userRoutes)
 
 // Connect to database and start server
 async function startServer() {
