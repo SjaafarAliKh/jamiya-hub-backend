@@ -8,13 +8,14 @@ const cors = require('cors')
 const connectToDB = require('./config/db.js')
 
 
+
 // Routes Import
 const authRoutes = require('./routes/auth.routes')
 const jamiyaRoutes = require('./routes/jamiya.routes')
 const membershipRoutes = require('./routes/membership.routes')
 const cycleRoutes = require ('./routes/cycle.routes')
-const announcementRoutes = require('./routes/announcement.routes');
-
+const announcementRoutes = require('./routes/announcement.routes')
+const paymentRoutes = require('./routes/payment.routes')
 
 // Middleware
 app.use(cors({
@@ -31,6 +32,7 @@ app.use('/jamiyas', jamiyaRoutes)
 app.use('/memberships', membershipRoutes)
 app.use('/cycles' , cycleRoutes)
 app.use('/announcements', announcementRoutes)
+app.use('/payments', paymentRoutes);
 
 
 // Connect to database and start server
