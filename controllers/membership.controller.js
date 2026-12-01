@@ -17,12 +17,6 @@ async function createMembership(req, res) {
             });
         }
 
-        if (!Number.isInteger(payoutPosition) || payoutPosition < 1) {
-            return res.status(400).json({
-                message: 'payoutPosition must be a positive integer.'
-            });
-        }
-
         // Find the Jamiya
         const foundJamiya = await Jamiya.findById(jamiya)
 
