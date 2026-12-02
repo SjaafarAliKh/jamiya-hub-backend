@@ -22,7 +22,14 @@ const joinRequestSchema = new mongoose.Schema({
 
 }, { timestamps: true })
 
-joinRequestSchema.index({ jamiya: 1, user: 1 }, { unique: true })
+joinRequestSchema.index(
+    { jamiya: 1, user: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { status: 'pending' }
+    }
+);
 
 const JoinRequest = mongoose.model("JoinRequest", joinRequestSchema);
+
 module.exports = JoinRequest;

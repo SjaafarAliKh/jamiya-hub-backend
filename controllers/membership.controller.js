@@ -5,162 +5,18 @@ const Cycle = require("../models/Cycle");
 const Payment = require("../models/Payment");
 
 
-// POST /memberships
-async function createMembership(req, res) {
-    try {
-        const { jamiya, user, payoutPosition } = req.body;
-
-        // Validate required fields
-        if (!jamiya || !user || payoutPosition === undefined) {
-            return res.status(400).json({
-                message: 'Jamiya, user, and payoutPosition are required.'
-            });
-        }
-
-        // Find the Jamiya
-        const foundJamiya = await Jamiya.findById(jamiya)
-
-        if (!foundJamiya) {
-            return res.status(404).json({
-                message: 'Jamiya not found.'
-            })
-        }
-
-        // Check if the logged-in user is the organizer
-        if (foundJamiya.organizer.toString() !== req.user._id.toString()) {
-            return res.status(403).json({
-                message: 'Only the organizer can add members.'
-            })
-        }
-
-
-        // Check if the user is already a member
-        const existingMembership = await Membership.findOne({
-            jamiya,
-            user
-        })
-
-        // If the membership is already active, prevent duplication
-        if (existingMembership && existingMembership.status === 'active') {
-            return res.status(409).json({
-                message: 'This user is already an active member.'
-            })
-        }
-
-        // Check available membership spaces
-        const membershipCount = await Membership.countDocuments({
-            jamiya,
-            status: 'active'
-        })
-
-        if (membershipCount >= foundJamiya.maxMembers) {
-            return res.status(400).json({
-                message: 'Jamiya has reached its maximum number of members.'
-            })
-        }
-
-        // Check if the payout position is already assigned
-        const positionQuery = {
-            jamiya,
-            payoutPosition,
-            status: 'active'
-        };
-
-        // Exclude the existing membership when reactivating it
-        if (existingMembership) {
-            positionQuery._id = { $ne: existingMembership._id };
-        }
-
-        const existingPosition = await Membership.findOne(positionQuery);
-
-        if (existingPosition) {
-            return res.status(409).json({
-                message: 'This payout position is already assigned.'
-            });
-        }
-
-        // Check if the user exists
-        const foundUser = await User.findById(user);
-
-        if (!foundUser) {
-            return res.status(404).json({
-                message: "User not found."
-            });
-        }
-
-        // Reactivate an existing inactive membership
-        if (existingMembership) {
-            existingMembership.status = 'active';
-            existingMembership.payoutPosition = payoutPosition;
-
-            await existingMembership.save();
-
-            return res.status(200).json({
-                message: 'Membership reactivated successfully.',
-                membership: existingMembership
-            });
-        }
-
-        // Create membership
-        const createdMembership = await Membership.create({
-            jamiya,
-            user,
-            role: 'member',
-            payoutPosition
-        });
-
-        return res.status(201).json(createdMembership);
-
-    } catch (error) {
-        console.error(error)
-
-        if (error.name === "ValidationError") {
-            return res.status(400).json({
-                message: error.message
-            });
-        }
-
-        if (error.name === 'CastError') {
-            return res.status(400).json({
-                message: 'Invalid ID.'
-            })
-        }
-
-        if (error.code === 11000) {
-            return res.status(409).json({
-                message: "This user is already a member of this Jamiya."
-            });
-        }
-
-        return res.status(500).json({
-            message: 'Internal Server Error'
-        });
-    }
-}
-
 // GET /memberships
 async function getAllMemberships(req, res) {
     try {
-        // Find Jamiyas where the logged-in user is an active member
+        // Find only memberships belonging to the logged-in user
         const userMemberships = await Membership.find({
-            user: req.user._id,
-            status: 'active'
-        })
-
-        // Get the Jamiya IDs
-        const jamiyaIds = userMemberships
-            .map(membership => membership.jamiya)
-            .filter(Boolean);
-
-        // Find all memberships belonging to those Jamiyas
-        const allMemberships = await Membership.find({
-            jamiya: { $in: jamiyaIds }
+            user: req.user._id
         })
             .populate("user", "username fullName")
             .populate("jamiya", "name contributionAmount frequency");
 
-
-        const validMemberships = allMemberships.filter(
+        // Exclude memberships whose Jamiya no longer exists
+        const validMemberships = userMemberships.filter(
             membership => membership.jamiya !== null
         );
 
@@ -467,7 +323,6 @@ async function deleteMembership(req, res) {
 
 
 module.exports = {
-    createMembership,
     getAllMemberships,
     getMembershipById,
     updateMembership,

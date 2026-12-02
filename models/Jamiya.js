@@ -48,4 +48,5 @@ const jamiyaSchema = new mongoose.Schema({
 }, { timestamps: true })
 
 const Jamiya = mongoose.model("Jamiya", jamiyaSchema);
+
 module.exports = Jamiya;
