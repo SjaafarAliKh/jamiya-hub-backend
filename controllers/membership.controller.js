@@ -1,6 +1,5 @@
 const Membership = require("../models/Membership");
 const Jamiya = require('../models/Jamiya');
-const User = require("../models/User");
 const Cycle = require("../models/Cycle");
 const Payment = require("../models/Payment");
 
@@ -25,6 +24,52 @@ async function getAllMemberships(req, res) {
     } catch (error) {
         return res.status(500).json({
             message: 'Internal Server Error'
+        });
+    }
+}
+
+// GET /memberships/jamiyas/:jamiyaId
+async function getJamiyaMemberships(req, res) {
+    try {
+        const { jamiyaId } = req.params;
+
+        // Find the Jamiya
+        const foundJamiya = await Jamiya.findById(jamiyaId);
+
+        if (!foundJamiya) {
+            return res.status(404).json({
+                message: "Jamiya Not Found"
+            });
+        }
+
+        // Check if the logged-in user is the organizer
+        if (
+            foundJamiya.organizer.toString() !==
+            req.user._id.toString()
+        ) {
+            return res.status(403).json({
+                message: "Only the organizer can view all memberships."
+            });
+        }
+
+        // Get all memberships in this Jamiya
+        const memberships = await Membership.find({
+            jamiya: jamiyaId
+        })
+            .populate("user", "username fullName")
+            .sort({ createdAt: 1 });
+
+        return res.status(200).json(memberships);
+
+    } catch (error) {
+        if (error.name === "CastError") {
+            return res.status(400).json({
+                message: "Invalid Jamiya ID."
+            });
+        }
+
+        return res.status(500).json({
+            message: "Internal Server Error"
         });
     }
 }
@@ -116,6 +161,13 @@ async function updateMembership(req, res) {
             });
         }
 
+        // Allow membership updates only before the Jamiya starts
+        if (foundJamiya.status !== 'draft') {
+            return res.status(400).json({
+                message: "Memberships cannot be modified after the Jamiya starts."
+            });
+        }
+
         // Build the update object
         const updates = {};
 
@@ -125,6 +177,13 @@ async function updateMembership(req, res) {
 
         if (status !== undefined) {
             updates.status = status;
+        }
+
+        // Validate membership status
+        if (status !== undefined && status !== 'active') {
+            return res.status(400).json({
+                message: "Use the delete endpoint to deactivate a membership."
+            });
         }
 
         // Check whether there is anything to update
@@ -237,6 +296,13 @@ async function deleteMembership(req, res) {
             });
         }
 
+        // Allow membership deactivation only before the Jamiya starts
+        if (foundJamiya.status !== 'draft') {
+            return res.status(400).json({
+                message: "Members cannot be deactivated after the Jamiya starts."
+            });
+        }
+
         // Prevent removing the organizer
         if (
             foundMembership.role === 'organizer' ||
@@ -324,6 +390,7 @@ async function deleteMembership(req, res) {
 
 module.exports = {
     getAllMemberships,
+    getJamiyaMemberships,
     getMembershipById,
     updateMembership,
     deleteMembership
