@@ -69,6 +69,16 @@ async function getJamiyas(req, res) {
 // GET /jamiyas/:jamiyaId
 async function getJamiyaById(req, res) {
     try {
+        const jamiya = await Jamiya.findById(
+            req.params.jamiyaId
+        ).populate('organizer')
+
+        if (!jamiya) {
+            return res.status(404).json({
+                error: 'Jamiya not found.'
+            })
+        }
+
         // Check if the logged-in user is an active member
         const membership = await Membership.findOne({
             jamiya: req.params.jamiyaId,
@@ -76,17 +86,9 @@ async function getJamiyaById(req, res) {
             status: 'active'
         })
 
-        if (!membership) {
+        if (!membership && jamiya.status !== 'draft') {
             return res.status(403).json({
-                error: 'You are not a member of this Jamiya.'
-            })
-        }
-
-        const jamiya = await Jamiya.findById(req.params.jamiyaId).populate('organizer')
-
-        if (!jamiya) {
-            return res.status(404).json({
-                error: 'Jamiya not found.'
+                error: 'You are not an active member of this Jamiya'
             })
         }
 
@@ -228,7 +230,6 @@ async function deleteJamiya(req, res) {
         })
     }
 }
-
 
 
 module.exports = {
