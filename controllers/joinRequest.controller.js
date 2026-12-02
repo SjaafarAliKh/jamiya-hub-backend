@@ -23,6 +23,13 @@ const createJoinRequest = async (req, res) => {
             });
         }
 
+        // Only draft Jamiyas accept join requests
+        if (jamiya.status !== 'draft') {
+            return res.status(400).json({
+                message: 'This Jamiya is no longer accepting join requests.'
+            });
+        }
+
         // Check if user is already an active member
         const membership = await Membership.findOne({
             jamiya: jamiyaId,
@@ -39,7 +46,8 @@ const createJoinRequest = async (req, res) => {
         // Check for an existing join request
         const existingRequest = await JoinRequest.findOne({
             jamiya: jamiyaId,
-            user: req.user._id
+            user: req.user._id,
+            status: 'pending'
         });
 
         if (existingRequest) {
@@ -54,10 +62,19 @@ const createJoinRequest = async (req, res) => {
             user: req.user._id
         });
 
-        return res.status(201).json(joinRequest);
+        return res.status(201).json({
+            message: 'Join request submitted successfully.',
+            joinRequest
+        });
 
     } catch (error) {
         console.error('Create join request error:', error);
+
+        if (error.code === 11000) {
+            return res.status(409).json({
+                message: 'You already have a pending join request.'
+            });
+        }
 
         return res.status(500).json({
             message: 'Failed to create join request.'
@@ -141,6 +158,13 @@ const rejectJoinRequest = async (req, res) => {
             });
         }
 
+        // Join requests can only be rejected before the Jamiya starts
+        if (jamiya.status !== 'draft') {
+            return res.status(400).json({
+                message: 'Join requests can only be rejected before the Jamiya starts.'
+            });
+        }
+
         // Find the join request
         const joinRequest = await JoinRequest.findOne({
             _id: requestId,
@@ -205,6 +229,13 @@ const approveJoinRequest = async (req, res) => {
             });
         }
 
+        // Join requests can only be approved before the Jamiya starts
+        if (jamiya.status !== 'draft') {
+            return res.status(400).json({
+                message: 'Join requests can only be approved before the Jamiya starts.'
+            });
+        }
+
         // Find the join request
         const joinRequest = await JoinRequest.findOne({
             _id: requestId,
@@ -227,11 +258,11 @@ const approveJoinRequest = async (req, res) => {
         // Check if user is already an active member
         const existingMembership = await Membership.findOne({
             jamiya: jamiyaId,
-            user: joinRequest.user,
-            status: 'active'
+            user: joinRequest.user
         });
 
-        if (existingMembership) {
+        // Prevent duplicate active membership
+        if (existingMembership && existingMembership.status === 'active') {
             return res.status(400).json({
                 message: 'User is already an active member.'
             });
@@ -265,14 +296,25 @@ const approveJoinRequest = async (req, res) => {
             payoutPosition++;
         }
 
-        // Create membership
-        const membership = await Membership.create({
-            jamiya: jamiyaId,
-            user: joinRequest.user,
-            role: 'member',
-            payoutPosition,
-            status: 'active'
-        });
+        let membership;
+
+        // Reactivate previous inactive membership
+        if (existingMembership) {
+            existingMembership.status = 'active';
+            existingMembership.payoutPosition = payoutPosition;
+
+            membership = await existingMembership.save();
+        } else {
+
+            // Create a new membership
+            membership = await Membership.create({
+                jamiya: jamiyaId,
+                user: joinRequest.user,
+                role: 'member',
+                payoutPosition,
+                status: 'active'
+            });
+        }
 
         // Update join request status
         joinRequest.status = 'approved';
@@ -286,6 +328,24 @@ const approveJoinRequest = async (req, res) => {
 
     } catch (error) {
         console.error('Approve join request error:', error);
+
+        if (error.name === 'ValidationError') {
+            return res.status(400).json({
+                message: error.message
+            });
+        }
+
+        if (error.name === 'CastError') {
+            return res.status(400).json({
+                message: 'Invalid ID.'
+            });
+        }
+
+        if (error.code === 11000) {
+            return res.status(409).json({
+                message: 'This user is already a member of this Jamiya.'
+            });
+        }
 
         return res.status(500).json({
             message: 'Failed to approve join request.'
