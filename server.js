@@ -17,6 +17,7 @@ const cycleRoutes = require ('./routes/cycle.routes')
 const announcementRoutes = require('./routes/announcement.routes')
 const paymentRoutes = require('./routes/payment.routes')
 const joinRequestRoutes = require('./routes/joinRequest.routes')
+const userRoutes = require('./routes/user.routes')
 
 // Middleware
 app.use(cors({
@@ -35,7 +36,7 @@ app.use('/cycles' , cycleRoutes)
 app.use('/announcements', announcementRoutes)
 app.use('/payments', paymentRoutes)
 app.use('/join-requests', joinRequestRoutes)
-
+app.use('/users', userRoutes)
 
 // Connect to database and start server
 async function startServer() {
