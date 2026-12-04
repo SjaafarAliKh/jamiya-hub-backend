@@ -30,14 +30,17 @@ const paymentSchema = new mongoose.Schema({
 
     confirmedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'User',
+        default: null
+    },
+    confirmedAt: {
+        type: Date,
+        default: null
     }
-
 }, { timestamps: true })
 
 paymentSchema.index({ cycle: 1, payer: 1 }, { unique: true })
 
-
-const Payment = mongoose.model("Payment", paymentSchema);
+const Payment = mongoose.model('Payment', paymentSchema);
 
 module.exports = Payment;

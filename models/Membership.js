@@ -34,6 +34,11 @@ membershipSchema.index(
   { unique: true }
 );
 
+membershipSchema.index(
+  { jamiya: 1, payoutPosition: 1 }, 
+  { unique: true, partialFilterExpression: { payoutPosition: { $type: 'number' } } }
+);
+
 const Membership = mongoose.model("Membership", membershipSchema);
 
 module.exports = Membership;

@@ -6,10 +6,11 @@ const cycleSchema = new mongoose.Schema({
         ref: 'Jamiya',
         required: true
     },
-    
+
     cycleNumber: {
         type: Number,
-        required: true
+        required: true,
+        min: 1
     },
 
     dueDate: {
@@ -27,6 +28,21 @@ const cycleSchema = new mongoose.Schema({
         type: String,
         enum: ['upcoming', 'active', 'completed'],
         default: 'upcoming'
+    },
+    completedAt: {
+        type: Date,
+        default: null
+    },
+
+    completedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null
+    },
+
+    payoutConfirmedAt: {
+        type: Date,
+        default: null
     },
 }, { timestamps: true })
 
