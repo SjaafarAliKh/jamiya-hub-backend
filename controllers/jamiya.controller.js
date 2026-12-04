@@ -1,31 +1,44 @@
-const Jamiya = require('../models/Jamiya')
-const Membership = require('../models/Membership')
-const Cycle = require('../models/Cycle')
-const JoinRequest = require('../models/JoinRequest')
-const Announcement = require('../models/Announcement')
+const Jamiya = require('../models/Jamiya');
+const Membership = require('../models/Membership');
+const Cycle = require('../models/Cycle');
+const JoinRequest = require('../models/JoinRequest');
+const Announcement = require('../models/Announcement');
+const { withTransaction } = require('../utils/withTransaction');
+
 
 // POST /jamiyas
 async function createJamiya(req, res) {
     try {
-        const newJamiya = await Jamiya.create({
-            name: req.body.name,
-            description: req.body.description,
-            contributionAmount: req.body.contributionAmount,
-            frequency: req.body.frequency,
-            startDate: req.body.startDate,
-            maxMembers: req.body.maxMembers,
-            organizer: req.user._id
-        })
+        const { namename, description, contributionAmount,
+            frequency, startDate, maxMembers
+        } = req.body;
 
-        // Add creator as the organizer
-        await Membership.create({
-            jamiya: newJamiya._id,
-            user: req.user._id,
-            role: 'organizer',
-            payoutPosition: 1
-        })
+        const newJamiya = await withTransaction(async (session) => {
+            const opts = session ? { session } : {};
 
-        res.status(201).json(newJamiya)
+            const [jamiya] = await Jamiya.create([{
+                name,
+                description,
+                contributionAmount,
+                frequency,
+                startDate,
+                maxMembers,
+                organizer: req.user._id
+            }], opts);
+
+            // Add creator as the organizer
+            await Membership.create([{
+                jamiya: jamiya._id,
+                user: req.user._id,
+                role: 'organizer',
+                payoutPosition: 1
+            }], opts);
+
+            return jamiya;
+
+        });
+
+        res.status(201).json(newJamiya);
 
     } catch (error) {
         console.error(error)
@@ -35,9 +48,7 @@ async function createJamiya(req, res) {
         }
 
         if (error.code === 11000) {
-            return res.status(409).json({
-                error: 'Duplicate value already exists.'
-            })
+            return res.status(409).json({ error: 'Duplicate value already exists.' })
         }
 
         return res.status(500).json({ error: 'Internal Server Error' })
@@ -47,17 +58,27 @@ async function createJamiya(req, res) {
 // GET /jamiyas
 async function getJamiyas(req, res) {
     try {
+        const jamiyas = await Jamiya.find({ status: 'draft' })
+            .populate('organizer', 'username fullName')
+            .limit(50); // Added pagination limit
+
+        return res.status(200).json(jamiyas)
+    } catch (error) {
+        console.error(error)
+        return res.status(500).json({ error: 'Internal Server Error' })
+    }
+}
+
+// GET /jamiyas/my
+async function getMyJamiyas(req, res) {
+    try {
         const memberships = await Membership.find({
             user: req.user._id,
             status: 'active'
         })
-
         const jamiyaIds = memberships.map(membership => membership.jamiya)
 
-        const jamiyas = await Jamiya.find({
-            _id: { $in: jamiyaIds }
-        })
-
+        const jamiyas = await Jamiya.find({ _id: { $in: jamiyaIds } })
         return res.status(200).json(jamiyas)
 
     } catch (error) {
@@ -74,9 +95,7 @@ async function getJamiyaById(req, res) {
         ).populate('organizer')
 
         if (!jamiya) {
-            return res.status(404).json({
-                error: 'Jamiya not found.'
-            })
+            return res.status(404).json({ error: 'Jamiya not found.' })
         }
 
         // Check if the logged-in user is an active member
@@ -87,44 +106,50 @@ async function getJamiyaById(req, res) {
         })
 
         if (!membership && jamiya.status !== 'draft') {
-            return res.status(403).json({
-                error: 'You are not an active member of this Jamiya'
-            })
+            return res.status(403).json({ error: 'You are not an active member of this Jamiya' })
         }
 
         return res.status(200).json(jamiya)
 
     } catch (error) {
         console.error(error)
-
         if (error.name === 'CastError') {
-            return res.status(400).json({
-                error: 'Invalid Jamiya ID.'
-            })
+            return res.status(400).json({ error: 'Invalid Jamiya ID.' })
         }
 
-        return res.status(500).json({
-            error: 'Internal Server Error'
+        return res.status(500).json({ error: 'Internal Server Error' })
+    }
+}
+
+// GET /jamiyas/by-invite/:code
+async function getJamiyaByInviteCode(req, res) {
+    try {
+        const jamiya = await Jamiya.findOne({
+            inviteCode: req.params.code.toUpperCase()
         })
+            .select('name description contributionAmount frequency startDate maxMembers status')
+
+        if (!jamiya) {
+            return res.status(404).json({ error: 'Invalid invite code.' })
+        }
+        if (jamiya.status !== 'draft') {
+            return res.status(400).json({ error: 'This Jamiya is no longer accepting members.' })
+        }
+
+        return res.status(200).json(jamiya);
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({ error: 'Internal Server Error' });
     }
 }
 
 // PUT /jamiyas/:jamiyaId
 async function updateJamiya(req, res) {
     try {
-        const {
-            name,
-            description,
-            contributionAmount,
-            frequency,
-            startDate,
-            maxMembers,
-            status
+        const { name, description, contributionAmount, frequency, startDate, maxMembers
         } = req.body
 
-        const existingJamiya = await Jamiya.findById(
-            req.params.jamiyaId
-        )
+        const existingJamiya = await Jamiya.findById(req.params.jamiyaId)
 
         if (!existingJamiya) {
             return res.status(404).json({
@@ -138,17 +163,42 @@ async function updateJamiya(req, res) {
             })
         }
 
+        const updates = {}
+        if (name !== undefined) {
+            updates.name = name
+        }
+        if (description !== undefined) {
+            updates.description = description
+        }
+
+        if (existingJamiya.status === 'draft') {
+            if (contributionAmount !== undefined) updates.contributionAmount = contributionAmount
+            if (frequency !== undefined) updates.frequency = frequency
+            if (startDate !== undefined) updates.startDate = startDate
+            if (maxMembers !== undefined) updates.maxMembers = maxMembers
+        } else {
+            const triesToModifyLockedFields =
+                contributionAmount !== undefined ||
+                frequency !== undefined ||
+                startDate !== undefined ||
+                maxMembers !== undefined
+
+            if (triesToModifyLockedFields) {
+                return res.status(400).json({
+                    error: 'Cannot modify financial settings after Jamiya has started.'
+                })
+            }
+        }
+
+        if (Object.keys(updates).length === 0) {
+            return res.status(400).json({
+                error: 'No valid fields to update.'
+            })
+        }
+
         const updatedJamiya = await Jamiya.findByIdAndUpdate(
             req.params.jamiyaId,
-            {
-                name,
-                description,
-                contributionAmount,
-                frequency,
-                startDate,
-                maxMembers,
-                status
-            },
+            updates,
             {
                 returnDocument: 'after',
                 runValidators: true
@@ -161,23 +211,26 @@ async function updateJamiya(req, res) {
         console.error(error)
 
         if (error.name === 'ValidationError') {
-            return res.status(400).json({ error: error.message })
+            return res.status(400).json({
+                error: error.message
+            })
         }
         if (error.name === 'CastError') {
-            return res.status(400).json({ error: 'Invalid Jamiya ID.' })
+            return res.status(400).json({
+                error: 'Invalid Jamiya ID.'
+            })
         }
 
-        return res.status(500).json({ error: 'Internal Server Error' })
+        return res.status(500).json({
+            error: 'Internal Server Error'
+        })
     }
 }
-
 
 // DELETE /jamiyas/:jamiyaId
 async function deleteJamiya(req, res) {
     try {
         const jamiyaId = req.params.jamiyaId
-
-        // Find the Jamiya
         const jamiya = await Jamiya.findById(jamiyaId)
 
         if (!jamiya) {
@@ -208,14 +261,11 @@ async function deleteJamiya(req, res) {
         await Membership.deleteMany({ jamiya: jamiyaId })
         await JoinRequest.deleteMany({ jamiya: jamiyaId })
         await Announcement.deleteMany({ jamiya: jamiyaId })
-
-        // Delete the Jamiya
         await Jamiya.findByIdAndDelete(jamiyaId)
 
         return res.status(200).json({
             message: 'Jamiya deleted successfully.'
         })
-
     } catch (error) {
         console.error(error)
 
@@ -235,7 +285,9 @@ async function deleteJamiya(req, res) {
 module.exports = {
     createJamiya,
     getJamiyas,
+    getMyJamiyas,
     getJamiyaById,
+    getJamiyaByInviteCode,
     updateJamiya,
     deleteJamiya
 }
