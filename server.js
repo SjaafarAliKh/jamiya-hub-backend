@@ -5,8 +5,9 @@ const dotenv = require("dotenv").config()
 
 const morgan = require('morgan')
 const cors = require('cors')
+const helmet = require('helmet')
 const connectToDB = require('./config/db.js')
-
+const { standardLimiter } = require('./middleware/rateLimiters')
 
 
 // Routes Import
@@ -20,13 +21,18 @@ const joinRequestRoutes = require('./routes/joinRequest.routes')
 const userRoutes = require('./routes/user.routes')
 
 // Middleware
+app.use(helmet())
 app.use(cors({
     origin: process.env.CLIENT_URL || 'http://localhost:5173'
 }))
-
 app.use(express.json())
 app.use(morgan('dev'))
 
+// Apply Standard Rate Limiter to all requests
+app.use(standardLimiter)
+
+// Health Check Route
+app.get('/health', (req, res) => res.status(200).json({ status: 'ok' }))
 
 // Routes
 app.use('/auth', authRoutes)
@@ -42,7 +48,6 @@ app.use('/users', userRoutes)
 async function startServer() {
     try {
         const PORT = process.env.PORT || 3000
-
 
         await connectToDB();
 

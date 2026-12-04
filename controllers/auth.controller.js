@@ -6,15 +6,18 @@ async function signUp(req, res) {
   try {
     const { username, password, fullName, phone } = req.body;
 
-    // Validation
+    // 1. Validation
     if (!username || !password || !fullName) {
       return res.status(400).json({
         message: "Please provide username, password, and full name."
       });
     }
-    if (password.length < 7) {
+
+    // 2. Stronger Password Policy (Min 8 chars, 1 letter, 1 number
+    const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+    if (!passwordRegex.test(password)) {
       return res.status(400).json({
-        message: "Password must be at least 7 characters."
+        message: "Password must be at least 8 characters and contain at least one letter and one number."
       });
     }
 
@@ -37,7 +40,6 @@ async function signUp(req, res) {
     });
 
   } catch (err) {
-    console.log(err);
 
     if (err.name === "ValidationError") {
       return res.status(400).json({
@@ -84,7 +86,6 @@ async function signIn(req, res) {
       password,
       user.hashedPassword,
     );
-
     if (!isPasswordCorrect) {
       return res.status(401).json({
         message: "Invalid username or password."
@@ -93,7 +94,6 @@ async function signIn(req, res) {
 
     // Construct the payload
     const payload = { username: user.username, _id: user._id };
-
 
     const accessToken = jwt.sign(payload, process.env.JWT_SECRET, {
       expiresIn: "8h",
@@ -107,7 +107,7 @@ async function signIn(req, res) {
       },
     });
   } catch (err) {
-    console.error(err);
+    console.error("Sign-in error:", err.message); // Log only the message, not the stack
 
     return res.status(500).json({
       message: "Internal Server Error",
@@ -132,11 +132,8 @@ async function verifyUser(req, res) {
       fullName: user.fullName
     });
   } catch (err) {
-    console.error(err);
-
-    return res.status(500).json({
-      message: "Internal Server Error",
-    });
+    console.error("Verify user error:", err.message);
+    return res.status(500).json({ message: "Internal Server Error" });
   }
 }
 
