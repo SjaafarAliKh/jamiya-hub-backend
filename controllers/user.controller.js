@@ -1,13 +1,3 @@
-const User = require("../models/User");
-
-async function getAllUsers(req, res) {
-  try {
-    const users = await User.find();
-    res.json(users);
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-}
-module.exports = {
-  getAllUsers,
-};
+// This file is intentionally left empty.
+// All users endpoint was removed for security reasons.
+module.exports = {};

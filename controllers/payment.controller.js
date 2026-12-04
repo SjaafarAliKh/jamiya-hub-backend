@@ -41,117 +41,108 @@ const markPaymentAsPaid = async (req, res) => {
         if (!mongoose.isValidObjectId(paymentId)) {
             return res.status(400).json({
                 message: 'Invalid Payment ID.'
-            });
+            })
         }
 
-        // Find payment
         const payment = await Payment.findById(paymentId);
-
         if (!payment) {
             return res.status(404).json({
                 message: 'Payment not found.'
-            });
+            })
         }
-
-        // Only the payer can mark their payment as paid
         if (payment.payer.toString() !== req.user._id.toString()) {
             return res.status(403).json({
                 message: 'You can only update your own payments.'
-            });
+            })
         }
 
-        // Payment must be pending
-        if (payment.status !== 'pending') {
+        const cycle = await Cycle.findById(payment.cycle);
+        if (!cycle) {
+            return res.status(404).json({
+                message: 'Cycle not found.'
+            })
+        }
+        if (cycle.status !== 'active') {
             return res.status(400).json({
-                message: 'Only pending payments can be marked as paid.'
-            });
+                message: 'Payments are only allowed for active cycles.'
+            })
         }
 
-        // Update payment status
-        payment.status = 'paid';
-        payment.paidAt = new Date();
+        // Atomic update to prevent race conditions
+        const updatedPayment = await Payment.findOneAndUpdate(
+            { _id: paymentId, status: 'pending' },
+            { $set: { status: 'paid', paidAt: new Date() } },
+            { new: true }
+        );
 
-        await payment.save();
+        if (!updatedPayment) return res.status(409).json({
+            message: 'Payment is already processed.'
+        })
 
-        return res.status(200).json(payment);
-
+        return res.status(200).json(updatedPayment)
     } catch (error) {
-        console.error('Mark payment as paid error:', error);
-
+        console.error('Mark payment as paid error:', error)
         return res.status(500).json({
             message: 'Failed to update payment.'
-        });
+        })
     }
-};
-
+}
 
 const confirmPayment = async (req, res) => {
     try {
         const { paymentId } = req.params;
-
-        // Validate Payment ID
         if (!mongoose.isValidObjectId(paymentId)) {
             return res.status(400).json({
                 message: 'Invalid Payment ID.'
             });
         }
 
-        // Find payment and its cycle
         const payment = await Payment.findById(paymentId)
             .populate('cycle');
-
-        if (!payment) {
+        if (!payment || !payment.cycle) {
             return res.status(404).json({
-                message: 'Payment not found.'
-            });
+                message: 'Payment or Cycle not found.'
+            })
         }
 
-        if (!payment.cycle) {
-            return res.status(404).json({
-                message: 'Cycle not found.'
-            });
+        if (payment.cycle.status !== 'active') {
+            return res.status(400).json({
+                message: 'Only payments for active cycles can be confirmed.'
+            })
         }
 
-        // Find the Jamiya
         const jamiya = await Jamiya.findById(payment.cycle.jamiya);
-
         if (!jamiya) {
             return res.status(404).json({
                 message: 'Jamiya not found.'
-            });
+            })
         }
-
-        // Only the organizer can confirm payments
         if (jamiya.organizer.toString() !== req.user._id.toString()) {
             return res.status(403).json({
                 message: 'Only the organizer can confirm payments.'
-            });
+            })
         }
 
-        // Payment must be marked as paid first
-        if (payment.status !== 'paid') {
-            return res.status(400).json({
-                message: 'Only paid payments can be confirmed.'
-            });
-        }
+        // Atomic update
+        const updatedPayment = await Payment.findOneAndUpdate(
+            { _id: paymentId, status: 'paid' },
+            { $set: { status: 'confirmed', confirmedBy: req.user._id, confirmedAt: new Date() } },
+            { new: true }
+        );
 
-        // Confirm payment
-        payment.status = 'confirmed';
-        payment.confirmedBy = req.user._id;
+        if (!updatedPayment) return res.status(409).json({ 
+            message: 'Payment must be marked as paid first, or is already confirmed.' 
+        })
 
-        await payment.save();
-
-        return res.status(200).json(payment);
-
+        return res.status(200).json(updatedPayment)
     } catch (error) {
-        console.error('Confirm payment error:', error);
+        console.error('Confirm payment error:', error)
 
         return res.status(500).json({
             message: 'Failed to confirm payment.'
-        });
+        })
     }
-};
-
+}
 
 const getCyclePayments = async (req, res) => {
     try {
