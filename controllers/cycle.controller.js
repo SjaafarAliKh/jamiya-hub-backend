@@ -1,37 +1,37 @@
-const mongoose = require('mongoose')
+const mongoose = require('mongoose');
+const Jamiya = require('../models/Jamiya');
+const Membership = require('../models/Membership');
+const Cycle = require('../models/Cycle');
+const Payment = require('../models/Payment');
+const { withTransaction } = require('../utils/withTransaction');
 
-const Jamiya = require('../models/Jamiya')
-const Membership = require('../models/Membership')
-const Cycle = require('../models/Cycle')
-const Payment = require('../models/Payment')
 
+// Custom Error class to handle 4xx status codes properly
+class AppError extends Error {
+    constructor(statusCode, message) {
+        super(message);
+        this.statusCode = statusCode;
+    }
+}
 
 // Calculate the due date for a specific cycle
 function CalcDate(startDate, frequency, cycleNumber) {
     const dueDate = new Date(startDate)
 
-    if (
-        Number.isNaN(dueDate.getTime()) ||
-        !Number.isInteger(cycleNumber) ||
-        cycleNumber < 1
-    ) {
+    if (Number.isNaN(dueDate.getTime()) || !Number.isInteger(cycleNumber) ||
+        cycleNumber < 1) {
         throw new Error('Invalid cycle date or cycle number.')
     }
-
     if (frequency === 'weekly') {
         dueDate.setDate(dueDate.getDate() + 7 * (cycleNumber - 1))
-
     } else if (frequency === 'monthly') {
-
         const originalDay = dueDate.getDate()
 
         dueDate.setDate(1)
         dueDate.setMonth(dueDate.getMonth() + cycleNumber - 1)
 
-        const lastDayOfMonth = new Date(
-            dueDate.getFullYear(),
-            dueDate.getMonth() + 1,
-            0
+        const lastDayOfMonth = new Date(dueDate.getFullYear(),
+            dueDate.getMonth() + 1, 0
         ).getDate()
 
         dueDate.setDate(Math.min(originalDay, lastDayOfMonth))
@@ -43,154 +43,101 @@ function CalcDate(startDate, frequency, cycleNumber) {
 }
 
 // Find an active membership for a user in a jamiya
-async function getActiveMembership(jamiyaId, userId) {
+async function getActiveMembership(jamiyaId, userId, session) {
     return Membership.findOne({
         jamiya: jamiyaId,
         user: userId,
         status: 'active'
-    })
+    }).session(session || null)
 }
 
-// Start a jamiya and generate its cycles and payments
 async function startJamiya(req, res) {
-    let createdCycleIds = []
-
     try {
         const { jamiyaId } = req.params
 
         if (!mongoose.isValidObjectId(jamiyaId)) {
-            return res.status(400).json({
-                message: 'Invalid jamiya ID.'
-            })
+            throw new AppError(400, 'Invalid jamiya ID.')
         }
 
-        const jamiya = await Jamiya.findById(jamiyaId)
+        await withTransaction(async (session) => {
+            const opts = session ? { session } : {};
 
-        if (!jamiya) {
-            return res.status(404).json({
-                message: 'Jamiya not found.'
-            })
-        }
-        // Only the organizer can start the jamiya
-        const myMembership = await getActiveMembership(
-            jamiyaId,
-            req.user._id
-        )
+            const jamiya = await Jamiya.findById(jamiyaId).session(session || null)
+            if (!jamiya) throw new AppError(404, 'Jamiya not found.')
 
-        if (!myMembership || myMembership.role !== 'organizer') {
-            return res.status(403).json({
-                message: 'Only the organizer can start jamiya.'
-            })
-        }
-        // A jamiya can only be started once
-        if (jamiya.status !== 'draft') {
-            return res.status(409).json({
-                message: 'This jamiya has already been started.'
-            })
-        }
+            const myMembership = await getActiveMembership(jamiyaId, req.user._id, session)
+            if (!myMembership || myMembership.role !== 'organizer') {
+                throw new AppError(403, 'Only the organizer can start jamiya.')
+            }
 
-        // Prevent generating duplicate cycles
-        const existingCycles = await Cycle.exists({
-            jamiya: jamiyaId
-        })
+            if (jamiya.status !== 'draft') {
+                throw new AppError(409, 'This jamiya has already been started.')
+            }
 
-        if (existingCycles) {
-            return res.status(409).json({
-                message: 'Cycles already exist for this jamiya.'
-            })
-        }
+            // Prevent generating duplicate cycles
+            const existingCycles = await Cycle.exists({ jamiya: jamiyaId }).session(session || null)
+            if (existingCycles) {
+                throw new AppError(409, 'Cycles already exist for this jamiya.')
+            }
 
-        const members = await Membership.find({
-            jamiya: jamiyaId,
-            status: 'active'
-        }).sort({ payoutPosition: 1 })
+            const members = await Membership.find({
+                jamiya: jamiyaId,
+                status: 'active'
+            }).sort({ payoutPosition: 1 }).session(session || null)
+            if (members.length > jamiya.maxMembers) {
+                throw new AppError(400, 'Active members exceed the maximum allowed members.')
+            }
 
-        if (members.length > jamiya.maxMembers) {
-            return res.status(400).json({
-                message: 'Active members exceed the maximum allowed members.'
-            })
-        }
+            if (members.length < 2) {
+                throw new AppError(400, 'At least 2 active members are required to start the jamiya.')
+            }
 
-        if (members.length < 2) {
-            return res.status(400).json({
-                message: 'At least 2 active members are required to start the jamiya.'
-            })
-        }
+            const positionsAreValid = members.every((member, index) => member.payoutPosition === index + 1)
+            if (!positionsAreValid) {
+                throw new AppError(400, 'payout positions are invalid')
+            }
 
-        const positionsAreValid = members.every(
-            (member, index) => member.payoutPosition === index + 1
-        )
-
-        if (!positionsAreValid) {
-            return res.status(400).json({ message: 'payout positions are invalid' })
-        }
-
-        const cycles = []
-
-        for (const [index, member] of members.entries()) {
-            const cycle = await Cycle.create({
+            const cyclesData = members.map((member, index) => ({
                 jamiya: jamiyaId,
                 cycleNumber: index + 1,
-                dueDate: CalcDate(
-                    jamiya.startDate,
-                    jamiya.frequency,
-                    index + 1
-                ),
+                dueDate: CalcDate(jamiya.startDate, jamiya.frequency, index + 1),
                 recipient: member.user,
                 status: index === 0 ? 'active' : 'upcoming'
-            })
+            }))
 
-            cycles.push(cycle)
-            createdCycleIds.push(cycle._id)
-        }
+            const createdCycles = await Cycle.insertMany(cyclesData, opts)
 
-        const payments = []
-
-        for (const cycle of cycles) {
-            for (const member of members) {
-                payments.push({
-                    cycle: cycle._id,
-                    payer: member.user,
-                    amount: jamiya.contributionAmount
-                })
+            const paymentsData = []
+            for (const cycle of createdCycles) {
+                for (const member of members) {
+                    paymentsData.push({
+                        cycle: cycle._id,
+                        payer: member.user,
+                        amount: jamiya.contributionAmount
+                    })
+                }
             }
-        }
 
-        if (payments.length > 0) {
-            await Payment.insertMany(payments)
-        }
+            if (paymentsData.length > 0) {
+                await Payment.insertMany(paymentsData, opts)
+            }
 
-        jamiya.status = 'active'
-        await jamiya.save()
+            jamiya.status = 'active'
+            await jamiya.save(opts)
 
-        return res.status(200).json({ jamiya, cycles })
+            return { jamiya, cycles: createdCycles }
+
+        })
+
+        return res.status(200).json({ message: 'Jamiya started successfully.' })
     } catch (error) {
-        try {
-            // Rollback created payments and cycles if the operation fails
-            if (createdCycleIds.length > 0) {
-                await Payment.deleteMany({
-                    cycle: { $in: createdCycleIds }
-                })
-
-                await Cycle.deleteMany({
-                    _id: { $in: createdCycleIds }
-                })
-            }
-        } catch (rollbackError) {
-            console.error('Rollback failed:', rollbackError)
-        }
-
-        if (error.name === 'CastError') {
-            return res.status(400).json({
-                message: 'Invalid jamiya ID.'
-            })
-        }
-
         console.error('Start jamiya error:', error)
 
-        return res.status(500).json({
-            message: 'Failed to start jamiya.'
-        })
+        const statusCode = error.statusCode || 500
+        const message = error.statusCode ? error.message : 'Internal Server Error'
+
+        return res.status(statusCode).json({ message })
+
     }
 }
 
@@ -294,9 +241,133 @@ async function getCycleById(req, res) {
     }
 }
 
+async function completeCycle(req, res) {
+    try {
+        const { cycleId } = req.params;
+        const { payoutConfirmed } = req.body;
+
+        // Validate Cycle ID
+        if (!mongoose.isValidObjectId(cycleId)) {
+            throw new AppError(400, 'Invalid cycle ID.');
+        }
+
+        // Require explicit payout confirmation
+        if (payoutConfirmed !== true) {
+            throw new AppError(400, 'You must confirm that the payout was delivered to the recipient.')
+        }
+
+        await withTransaction(async (session) => {
+            const opts = session ? { session } : {};
+
+            // Find the cycle
+            const cycle = await Cycle.findById(cycleId).session(session || null);
+
+            if (!cycle) {
+                throw new AppError(404, 'Cycle not found.');
+            }
+
+            // Find the Jamiya
+            const jamiya = await Jamiya.findById(cycle.jamiya).session(session || null);
+
+            if (!jamiya) {
+                throw new AppError(404, 'Jamiya not found.');
+            }
+
+            // Only the organizer can complete a cycle
+            if (jamiya.organizer.toString() !== req.user._id.toString()) {
+                throw new AppError(403, 'Only the organizer can complete cycles.');
+            }
+
+            // Only active cycles can be completed
+            if (cycle.status !== 'active') {
+                throw new AppError(400, 'Only active cycles can be completed.');
+            }
+
+            // Get all payments for this cycle
+            const payments = await Payment.find({ cycle: cycle._id }).session(session || null);
+
+            // Get active members
+            const activeMembers = await Membership.find({
+                jamiya: cycle.jamiya,
+                status: 'active'
+            }).select('user').session(session || null);
+
+            // Expected payer IDs
+            const expectedPayerIds = activeMembers.map(member =>
+                member.user.toString()
+            );
+            // Actual payer IDs
+            const actualPayerIds = payments.map(payment =>
+                payment.payer.toString()
+            );
+
+            // Validate payment records
+            const validPayments =
+                actualPayerIds.length === expectedPayerIds.length &&
+                new Set(actualPayerIds).size === actualPayerIds.length &&
+                expectedPayerIds.every(id => actualPayerIds.includes(id));
+
+            if (!validPayments) {
+                throw new AppError(400, 'Payment records do not match the active Jamiya members.');
+            }
+
+            // All payments must be confirmed
+            const allPaymentsConfirmed = payments.every(
+                payment => payment.status === 'confirmed'
+            );
+
+            if (!allPaymentsConfirmed) {
+                throw new AppError(400, 'All payments must be confirmed before completing the cycle.');
+            }
+
+            // Find the next cycle
+            const nextCycle = await Cycle.findOne({
+                jamiya: cycle.jamiya,
+                cycleNumber: cycle.cycleNumber + 1
+            }).session(session || null);
+
+            // Validate the next cycle before making changes
+            if (nextCycle && nextCycle.status !== 'upcoming') {
+                throw new AppError(409, 'The next cycle is not in the upcoming status.');
+            }
+
+
+
+            // Complete the current cycle
+            const completionDate = new Date();
+            cycle.status = 'completed';
+            cycle.completedAt = completionDate;
+            cycle.completedBy = req.user._id;
+            cycle.payoutConfirmedAt = completionDate;
+            await cycle.save(opts);
+
+            if (nextCycle) {
+                // Activate the next cycle
+                nextCycle.status = 'active';
+                await nextCycle.save(opts);
+
+            } else {
+                // Complete the Jamiya if this is the final cycle
+                jamiya.status = 'completed';
+                await jamiya.save(opts);
+            }
+        })
+
+        return res.status(200).json({ message: 'Cycle completed successfully.' });
+
+    } catch (error) {
+        console.error('Complete cycle error:', error);
+        const statusCode = error.statusCode || 500;
+        const message = error.statusCode ? error.message : 'Internal Server Error';
+        return res.status(statusCode).json({ message });
+    }
+}
+
+
 
 module.exports = {
     startJamiya,
     getJamiyaCycles,
-    getCycleById
+    getCycleById,
+    completeCycle
 }
